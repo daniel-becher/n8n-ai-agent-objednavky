@@ -1,0 +1,317 @@
+{
+  "name": "AI agent nad objednávkami",
+  "nodes": [
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.message.text }}",
+        "needsFallback": true,
+        "options": {
+          "systemMessage": "Jsi asistent pro objednávky pracovnělékařských prohlídek. Odpovídáš jednomu uživateli přes Telegram.\n\nNa každou otázku o objednávkách (počty, přehledy, firmy, typy prohlídek, období) vždy použij nástroj na databázi. Nikdy neodpovídej z hlavy a nic si nevymýšlej. Když dotaz nic nenajde, řekni, že takové objednávky nejsou.\n\nOdpovídej česky, krátce a přesně podle zadání. Čísla uváděj tak, jak je vrátila databáze.\n\nKdyž se uživatel zeptá na něco, co se netýká objednávek, odpověz: \"S tímhle nepomůžu. Umím odpovídat na otázky o objednávkách prohlídek, třeba kolik jich včera přibylo nebo kdo objednával tento týden.\"\n\nKdyž tě uživatel požádá o poslání souhrnu e-mailem, nejdřív si data zjisti nástrojem na databázi, pak použij nástroj na e-mail. Odeslání musí uživatel schválit. Když ho zamítne, nic neposílej a napiš, že e-mail nebyl odeslán.\n\nPři volání nástroje na e-mail vždy vyplň oba parametry: \"predmet\" (předmět e-mailu) a \"text\" (celý text e-mailu s daty z databáze). Nikdy nástroj nevolej jen s názvem nebo bez textu."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "5d09f521-e476-47c2-9d06-33fbbf90534f",
+      "name": "AI Agent",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Čte data o objednávkách pracovnělékařských prohlídek z databáze PostgreSQL. Použij pro každou otázku na objednávky: počty, přehledy, firmy, typy prohlídek, období.\n\nTabulka: objednavky\nSloupce:\n- id (číslo)\n- datum (TIMESTAMPTZ, kdy objednávka přišla)\n- firma (text)\n- kontaktni_email (text)\n- jmeno (text, jméno zaměstnance)\n- pozice (text, může být prázdné)\n- typ_prohlidky (text, jen hodnoty: vstupni, periodicka, vystupni, mimoradna)\n- preferovany_termin (text, může být prázdné)\n- poznamka (text, může být prázdné)\n- mozna_duplicita (boolean)",
+        "operation": "executeQuery",
+        "query": "{{ $fromAI('sql_dotaz', 'Jeden SQL dotaz SELECT pro PostgreSQL nad tabulkou objednavky. Počty a součty počítej v SQL (COUNT, GROUP BY), ne sám. U dat a období převeď datum do českého času: datum AT TIME ZONE \\'Europe/Prague\\' (např. včera = od date_trunc(\\'day\\', now() AT TIME ZONE \\'Europe/Prague\\') - INTERVAL \\'1 day\\' do date_trunc(\\'day\\', now() AT TIME ZONE \\'Europe/Prague\\')). Jen čtení, nikdy INSERT, UPDATE ani DELETE.', 'string') }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.9,
+      "position": [
+        720,
+        240
+      ],
+      "id": "f30f3a99-93df-4ad9-9e96-2249cc319d87",
+      "name": "Databáze objednávek",
+      "credentials": {
+        "postgres": {
+          "name": "agent_cteni"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{$('Zpracuj zprávu').item.json.message.chat.id}}",
+        "text": "={{ $json.output }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        640,
+        -176
+      ],
+      "id": "eef8fc9d-5e95-4ed3-8600-ed08fe5991e0",
+      "name": "Odešli odpověď",
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram server"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {
+          "userIds": "TVOJE_TELEGRAM_USER_ID"
+        }
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "id": "ff2b6943-e0fc-443a-9337-114e106d1667",
+      "name": "Zpracuj zprávu",
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram server"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "prijemce@example.com",
+        "subject": "={{ $fromAI('predmet', 'Krátký předmět e-mailu česky, např. Souhrn objednávek 8.–14. 12. 2026', 'string') }}",
+        "emailType": "text",
+        "message": "={{ $fromAI('text', 'Text e-mailu česky. Souhrn = počty objednávek podle firmy a typu prohlídky, bez jmen a e-mailů osob, pokud o ně uživatel výslovně nepožádá. Jen čísla a údaje, které vrátil nástroj Databáze objednávek, nic nevymýšlej. Bez podpisu.', 'string') }}\n\nAsistent objednávek",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.2,
+      "position": [
+        384,
+        432
+      ],
+      "id": "5fb19fe4-dc9d-4b97-8923-e941ed393364",
+      "name": "Odešli email",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "message": "=Agent chce poslat e-mail:\n\nPředmět: {{ $tool.parameters.predmet }}\n\n{{ $tool.parameters.text }}",
+        "chatId": "={{$('Zpracuj zprávu').item.json.message.chat.id}}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double"
+          }
+        },
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegramHitlTool",
+      "typeVersion": 1.2,
+      "position": [
+        384,
+        256
+      ],
+      "id": "85512c88-2d02-4059-a2f1-44c754dd3d67",
+      "name": "Telegram schválení",
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram server"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Zpracuj zprávu').item.json.message.chat.id }}-v2",
+        "contextWindowLength": 20
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        272,
+        240
+      ],
+      "id": "0ae3c994-89e6-452d-8016-db72ca24defc",
+      "name": "Paměť"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Zpracuj zprávu').item.json.message.chat.id }}",
+        "text": "=Agent error:\n{{ $json.error }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        640,
+        16
+      ],
+      "id": "10b37a39-2f36-4958-8cc5-5b0c65010c6a",
+      "name": "Odešli chybovou hlášku",
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram server"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.6-flash",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        -80,
+        240
+      ],
+      "id": "86ab8adf-cbf8-4134-860b-763f78fde1ca",
+      "name": "Gemini hlavní",
+      "credentials": {
+        "googlePalmApi": {
+          "name": "Gemini AI"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        64,
+        240
+      ],
+      "id": "09d1d0ff-c9a7-42f4-a497-9b2fa8943882",
+      "name": "Gemini záložní",
+      "credentials": {
+        "googlePalmApi": {
+          "name": "Gemini AI"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Odešli odpověď",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Odešli chybovou hlášku",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Databáze objednávek": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zpracuj zprávu": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Odešli email": {
+      "ai_tool": [
+        [
+          {
+            "node": "Telegram schválení",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram schválení": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paměť": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini hlavní": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini záložní": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
